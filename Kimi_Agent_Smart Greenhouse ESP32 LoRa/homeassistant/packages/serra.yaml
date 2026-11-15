@@ -810,9 +810,17 @@ automation:
         id: riparte
     actions:
       - choose:
+          # Si avvisa quando il guasto comincia (da "off"). Se il sensore
+          # arriva a "on" da "non disponibile", cioe' dopo una caduta MQTT o
+          # un riavvio, e' quasi sempre lo stesso guasto di prima: si avvisa
+          # di nuovo solo se sono passate 12 ore dall'ultima volta.
           - conditions:
               - condition: trigger
                 id: guasta
+              - >-
+                {{ trigger.from_state is not none and trigger.from_state.state == 'off'
+                   or this.attributes.last_triggered is none
+                   or (now() - this.attributes.last_triggered).total_seconds() > 43200 }}
             sequence:
               - action: persistent_notification.create
                 data:
@@ -834,10 +842,13 @@ automation:
                     primi 3,3 V e massa, poi togli e ridai corrente al ponte.
                     {% endif %}
                   notification_id: serra_radio_ponte
-        default:
-          - action: persistent_notification.dismiss
-            data:
-              notification_id: serra_radio_ponte
+          - conditions:
+              - condition: trigger
+                id: riparte
+            sequence:
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: serra_radio_ponte
 
   # --- Anomalia idraulica ----------------------------------------------------
   - id: serra_nessun_flusso
@@ -1037,6 +1048,11 @@ automation:
         entity_id: sensor.serra_record_in_backlog
         below: 0
         for: "03:00:00"
+    # Una volta alla settimana basta: il sensore ripassa da "non disponibile"
+    # a ogni caduta MQTT del ponte, e senza questo l'avviso si ripeteva anche
+    # due volte al giorno per un guasto che si conosce gia'.
+    conditions:
+      - "{{ this.attributes.last_triggered is none or (now() - this.attributes.last_triggered).total_seconds() > 604800 }}"
     actions:
       - action: persistent_notification.create
         data:

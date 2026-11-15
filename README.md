@@ -400,13 +400,13 @@ essere accodato: ogni campo nuovo va verificato con `tools/test_arretrati.py`.
 
 ---
 
-## 9. Stato all'11/11/2026
+## 9. Stato al 15/11/2026
 
 | Parte | Stato |
 |---|---|
-| Firmware in funzione | Nodo **2.6.0**, ponte **2.6.0**, flashati l'11/11/2026 alle 11 |
-| Firmware nel repository | Nodo **2.6.0**, ponte **2.6.1** (da flashare, vedi sotto) |
-| Radio del ponte | **Guasta dall'11/11 alle 12:08**: il modulo LoRa del ponte non esce da sleep, dalla serra non arriva niente. Guasto elettrico sul ponte, cominciato il 10/11 con la 2.5.0 (vedi le questioni aperte) |
+| Firmware in funzione | Nodo **2.6.0** (dall'11/11), ponte **2.6.1** (via OTA il 12/11): gli stessi del repository |
+| Radio del ponte | Sorda dall'11/11 alle 12 al 12/11 alle 10:50, poi sistemata: segnale da -111 a **-85 dBm**, nessuna riparazione da allora. La riserva del nodo ha restituito 43 cicli senza buchi |
+| Wi-Fi del ponte | **Da guardare:** dal 12/11 il ponte perde MQTT 20-40 volte al giorno (prima 5), tre volte per oltre 15 minuti con riavvio. Il codice di rete è quello della 2.5.0 e il segnale Wi-Fi è lo stesso: è cominciato quando il ponte è stato riaperto. I cicli che saltano (6-7 al giorno) tornano dalla riserva: dal 13/11 il 100% ha lasciato un dato |
 | Package HA | **Installato l'11/11/2026** (backup `packages/serra.yaml.bak-20261111*`), con la Panoramica nuova, il pulsante *Durata automatica* e la card 3D 1.1. La sera dell'11/11 aggiunti il sensore *Radio del ponte* e il suo avviso (backup `/config/serra.yaml.bak-20261111-radio`) |
 | Quota di Home Assistant | Portata da 0 a **1000 m** l'11/11: met.no correggeva le temperature sul livello del mare e le dava 6,0 °C troppo alte |
 | Irrigazione | Automatica alle 12:00 per 50 s, circa 2,0 L; il 4/11 la valvola si è aperta ma sono passati 0,002 L |
@@ -491,7 +491,10 @@ docker exec homeassistant python3 -m homeassistant --script check_config -c /con
 
 Questioni aperte:
 
-- **Modulo LoRa del ponte che non risponde** (dal 10/11/2026 alle 08:46,
+- **Wi-Fi del ponte instabile** dal 12/11/2026 (vedi tabella): controllare che
+  cavo e antenna LoRa non stiano addosso all'antenna dell'ESP32, e
+  l'alimentazione USB.
+- **Modulo LoRa del ponte che non risponde**, risolto il 12/11 (dal 10/11/2026 alle 08:46,
   quando il ponte è stato riavviato dopo 20 giorni). Prima il registro di
   versione letto a 0x00 o 0xFF, a tratti; dall'11/11 alle 13:34 tutti i
   registri giusti ma il modo fermo a 0x80, sleep. Non è l'antenna (darebbe

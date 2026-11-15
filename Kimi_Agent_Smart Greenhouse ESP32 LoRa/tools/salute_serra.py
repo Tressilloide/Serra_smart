@@ -148,6 +148,20 @@ for t in istanti:
     if t >= inizio_ts:
         cicli[giorno_di(t)] = cicli.get(giorno_di(t), 0) + 1
 
+# Cicli recuperati: non arrivati in diretta, ma rimandati dopo dal nodo e
+# scritti nel recorder all'ora giusta dal componente serra_storico. Sono gli
+# stati della temperatura che cadono in un posto del calendario dei risvegli
+# dove non c'e' un'ora del nodo arrivata in diretta.
+posti_diretti = {round(t / intervallo) for t in istanti}
+recuperati = {}
+visti = set()
+for stato, ts in righe("sensor.serra_temperatura", inizio_ts):
+    posto = round(ts / intervallo)
+    if numero(stato) is None or posto in posti_diretti or posto in visti:
+        continue
+    visti.add(posto)
+    recuperati[giorno_di(ts)] = recuperati.get(giorno_di(ts), 0) + 1
+
 
 def attesi(g):
     """Risvegli attesi nel giorno g, contando solo da quando il recorder ha dati."""
@@ -177,23 +191,25 @@ def f(v, fmt):
 print("Serra - salute degli ultimi %d giorni (intervallo del nodo %d s, ora italiana)"
       % (args.giorni, intervallo))
 print()
-intest = ("giorno", "cicli", "%", "buco max", "RSSI med/min", "SNR",
+intest = ("giorno", "cicli", "%", "rec.", "buco max", "RSSI med/min", "SNR",
           "batt min-max V", "temp min-max C", "acqua L", "cadute", "rip.", "crc")
-print("%-10s %8s %4s %8s %12s %5s %14s %14s %7s %6s %4s %4s" % intest)
-print("-" * 112)
+print("%-10s %8s %4s %4s %8s %12s %5s %14s %14s %7s %6s %4s %4s" % intest)
+print("-" * 117)
 
-tot_c = tot_a = 0
+tot_c = tot_a = tot_r = 0
 for g in giorni:
     a = attesi(g)
     c = cicli.get(g, 0)
     tot_c += c
     tot_a += a
+    tot_r += recuperati.get(g, 0) if a else 0
     perc = "%3.0f" % (100.0 * c / a) if a else "n/d"
     r, s, b, t = rssi.get(g), snr.get(g), batt.get(g), temp.get(g)
-    print("%-10s %8s %4s %8s %12s %5s %14s %14s %7s %6s %4s %4s" % (
+    print("%-10s %8s %4s %4s %8s %12s %5s %14s %14s %7s %6s %4s %4s" % (
         g.strftime("%d/%m %a"),
         "%d/%d" % (c, a) if a else "n/d",
         perc,
+        "%d" % recuperati[g] if g in recuperati else "-",
         "%d min" % (buco[g] / 60) if g in buco else "-",
         "%s/%s" % (f(r and r[1], "%.0f"), f(r and r[0], "%.0f")) if r else "n/d",
         f(s and s[1], "%.1f"),
@@ -205,13 +221,17 @@ for g in giorni:
         f(crc.get(g), "%.0f"),
     ))
 
-print("-" * 112)
+print("-" * 117)
 if tot_a:
     print("Cicli arrivati: %d su %d attesi (%.1f%%)." % (tot_c, tot_a, 100.0 * tot_c / tot_a))
+    if tot_r:
+        print("Con i %d recuperati dopo: %.1f%% dei cicli ha lasciato un dato."
+              % (tot_r, min(100.0, 100.0 * (tot_c + tot_r) / tot_a)))
 if buco:
     g, durata = max(buco.items(), key=lambda kv: kv[1])
     print("Buco piu' lungo: %.1f ore, chiuso il %s." % (durata / 3600, g.strftime("%d/%m")))
 print()
-print("cicli = valori distinti dell'ora del nodo; buco max = intervallo piu' lungo fra due")
+print("cicli = valori distinti dell'ora del nodo; rec. = cicli non arrivati in diretta ma")
+print("rimandati dopo dal nodo e messi nei grafici; buco max = intervallo piu' lungo fra due")
 print("cicli; cadute = riconnessioni MQTT del ponte; rip. = riparazioni della radio del")
 print("ponte; crc = pacchetti ricevuti con CRC errato (dal ponte 2.6.0).")

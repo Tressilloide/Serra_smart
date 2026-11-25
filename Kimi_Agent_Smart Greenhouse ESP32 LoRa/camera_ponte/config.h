@@ -10,7 +10,7 @@
 
 #pragma once
 
-#define FW_VERSION_PONTE "2.6.1"
+#define FW_VERSION_PONTE "2.6.3"
 
 // ======================= RADIO LoRa =========================================
 // DEVONO coincidere esattamente con serra_nodo/config.h, altrimenti i due
@@ -206,6 +206,28 @@
  * cioe' quando il riavvio serve davvero a qualcosa.
  */
 #define REBOOT_WIFI_DOWN_MS  900000UL   // 15 minuti senza WiFi -> riavvio
+
+/*
+ * Broker irraggiungibile con il WiFi "su" (dalla 2.6.2).
+ *
+ * La regola qui sopra guarda solo WiFi.status(), e non basta: il 23/11/2026 il
+ * ponte e' rimasto associato all'access point per ore senza che passasse un
+ * pacchetto. Dalle 06:42 alle 09:09 e dalle 09:25 alle 12:47 UTC il broker
+ * non l'ha mai sentito, mentre il ponte tentava una connessione ogni 5 s
+ * (la porta sorgente e' avanzata di circa 1800); il 25/11 il server non
+ * riceveva risposta nemmeno ai ping e all'ARP, e l'ESP32 si credeva
+ * connesso. Solo un riavvio lo ha rimesso in rete.
+ *
+ * Quindi: dopo MQTT_GIU_RIASSOCIA_MS senza broker ci si sgancia e si
+ * riaggancia all'access point (e di nuovo a ogni intervallo uguale), e dopo
+ * REBOOT_MQTT_GIU_MS si riavvia. Con il broker davvero spento (17/11/2026)
+ * vuol dire un riavvio ogni mezz'ora: innocuo, perche' senza broker non parte
+ * nessun ACK e il nodo tiene i dati nella sua riserva, e lo si riconosce dal
+ * motivo dell'avvio ("mqtt_giu") nella diagnostica.
+ */
+#define MQTT_GIU_RIASSOCIA_MS   180000UL   //  3 minuti senza broker -> riaggancio al WiFi
+#define REBOOT_MQTT_GIU_MS     1800000UL   // 30 minuti senza broker -> riavvio
+#define MQTT_STABILE_MS         120000UL   // una sessione piu' corta non conta come ripresa
 
 /*
  * Un record e' "storico" se il nodo lo marca con bk=1 (dal firmware 2.5.0 lo

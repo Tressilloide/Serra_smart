@@ -400,11 +400,12 @@ essere accodato: ogni campo nuovo va verificato con `tools/test_arretrati.py`.
 
 ---
 
-## 9. Stato al 15/11/2026
+## 9. Stato al 15/11/2026 (aggiornato il 25/11)
 
 | Parte | Stato |
 |---|---|
-| Firmware in funzione | Nodo **2.6.0** (dall'11/11), ponte **2.6.1** (via OTA il 12/11): gli stessi del repository |
+| Firmware in funzione | Nodo **2.6.0** (dall'11/11), ponte **2.6.3** (via OTA dal server il 25/11, core esp32 3.3.12): gli stessi del repository |
+| 25/11: dati a singhiozzo | Cadute MQTT del ponte salite a 20-100 al giorno, con ore in cui il ponte è agganciato all'access point ma non passa niente (nemmeno ping e ARP dal server); conflitto di IP escluso. Dal 24/11 il segnale LoRa al ponte è sceso da -84 a -118 dBm con scarto di frequenza di soli -1,7 kHz: antenna o percorso, non il quarzo. Nessun dato perso: tutto torna dalla riserva del nodo. Vedi *Cosa cambia con il ponte 2.6.3* |
 | Radio del ponte | Sorda dall'11/11 alle 12 al 12/11 alle 10:50, poi sistemata: segnale da -111 a **-85 dBm**, nessuna riparazione da allora. La riserva del nodo ha restituito 43 cicli senza buchi |
 | Wi-Fi del ponte | **Da guardare:** dal 12/11 il ponte perde MQTT 20-40 volte al giorno (prima 5), tre volte per oltre 15 minuti con riavvio. Il codice di rete è quello della 2.5.0 e il segnale Wi-Fi è lo stesso: è cominciato quando il ponte è stato riaperto. I cicli che saltano (6-7 al giorno) tornano dalla riserva: dal 13/11 il 100% ha lasciato un dato |
 | Package HA | **Installato l'11/11/2026** (backup `packages/serra.yaml.bak-20261111*`), con la Panoramica nuova, il pulsante *Durata automatica* e la card 3D 1.1. La sera dell'11/11 aggiunti il sensore *Radio del ponte* e il suo avviso (backup `/config/serra.yaml.bak-20261111-radio`) |
@@ -459,6 +460,30 @@ del silenzio: dopo 35 minuti, poi 70, 140, 280.
 
 Il firmware non ripara un filo: serve a ripartire da solo entro 30 secondi
 quando il contatto torna, e a dire subito in Home Assistant dov'è il guasto.
+
+### Cosa cambia con il ponte 2.6.3 (25/11/2026)
+
+Dal 12/11 il ponte perde il broker molto più spesso: 5 volte al giorno a
+ottobre, 20-100 dopo. Il 23/11 è rimasto per ore agganciato all'access point
+senza far passare un pacchetto, e la regola "Wi-Fi giù da 15 minuti →
+riavvio" non scattava perché l'ESP32 si credeva connesso. Il codice di rete è
+quello della 2.5.0; è cambiato invece il modo di compilarlo (2.5.0 e 2.6.0 dal
+PC, 2.6.1 dal server con il core 3.3.12), e lo stesso giorno il ponte è stato
+riaperto. La 2.6.3 non sceglie fra le due cause: limita il danno e raccoglie
+i dati per distinguerle.
+
+- **Broker irraggiungibile con il Wi-Fi su:** dopo 3 minuti il ponte si
+  stacca e si riaggancia all'access point (e di nuovo ogni 3 minuti), dopo 30
+  si riavvia. Conta come ripresa solo una sessione che regge 2 minuti: quelle
+  da 91 secondi del 23 e 25/11 (passa il CONNECT, poi più niente) non azzerano
+  il conteggio. Con il broker davvero spento vuol dire un riavvio ogni mezz'ora,
+  innocuo: senza broker non parte nessun ACK e il nodo tiene i dati.
+- **Diagnostica nuova** su `serra/ponte/diag` (vedi `docs/PROTOCOLLO.md`):
+  `avvio` (il motivo dell'ultimo avvio, compresi brownout, watchdog e i
+  riavvii voluti dal ponte, riconosciuti con un biglietto in RAM RTC),
+  `bssid`/`canale`, `wifi_disc`/`wifi_motivo`, `riassoc`, `lora_fei`.
+- Compila a 1.015.021 byte con il core esp32 3.3.12; con un core diverso la
+  cifra cambia. Il nodo non cambia.
 
 ### Dati recuperati nei grafici (12/11/2026)
 

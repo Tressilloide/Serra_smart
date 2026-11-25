@@ -40,6 +40,7 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <esp_task_wdt.h>
+#include <esp_system.h>
 #include <time.h>
 
 #include "config.h"
@@ -73,6 +74,54 @@ static uint32_t wifiGiuDa           = 0;
 
 static uint32_t riconnessioniWifi   = 0;
 static uint32_t riconnessioniMqtt   = 0;
+
+// --- Collegamento WiFi, dalla 2.6.2 (vedi MQTT_GIU_RIASSOCIA_MS in config.h) --
+// Disconnessioni che il ponte NON ha chiesto, con il motivo dell'ultima: il
+// codice 802.11 (o Espressif, da 200 in su) che dice se e' stato l'access
+// point a mandarlo via (2, 4, 6, 7, 15...) o il ponte a non sentirlo piu'
+// (200 beacon timeout).
+static volatile uint32_t disconnessioniWifi   = 0;
+static volatile uint16_t motivoDisconnessione = 0;
+static uint32_t mqttGiuDa             = 0;   // 0 = broker raggiungibile
+static uint32_t ultimaRiassociazione  = 0;
+static uint32_t riassociazioniForzate = 0;
+static const char* motivoAvvio        = "";
+
+/*
+ * Perche' il ponte si e' avviato. esp_reset_reason() dice "software" sia per
+ * i riavvii voluti dal ponte sia per quello che chiude un OTA: per
+ * distinguerli, prima di ESP.restart() si lascia un biglietto nella RAM RTC,
+ * che sopravvive al riavvio software ma non a una mancanza di corrente.
+ */
+#define RIAVVIO_MAGIA  0x50A7E000UL
+enum : uint8_t { RIAVVIO_WIFI = 1, RIAVVIO_MQTT = 2, RIAVVIO_OTA = 3 };
+static RTC_NOINIT_ATTR uint32_t riavvioProprio;
+
+static void segnaRiavvio(uint8_t motivo) { riavvioProprio = RIAVVIO_MAGIA | motivo; }
+
+static const char* leggiMotivoAvvio() {
+  const esp_reset_reason_t r = esp_reset_reason();
+  const uint32_t biglietto = riavvioProprio;
+  riavvioProprio = 0;
+  if (r == ESP_RST_SW && (biglietto & 0xFFFFFF00UL) == RIAVVIO_MAGIA) {
+    switch (biglietto & 0xFFUL) {
+      case RIAVVIO_WIFI: return "wifi_giu";
+      case RIAVVIO_MQTT: return "mqtt_giu";
+      case RIAVVIO_OTA:  return "ota";
+    }
+  }
+  switch (r) {
+    case ESP_RST_POWERON:  return "accensione";
+    case ESP_RST_EXT:      return "reset_esterno";
+    case ESP_RST_SW:       return "software";
+    case ESP_RST_PANIC:    return "crash";
+    case ESP_RST_INT_WDT:  return "wdt_interrupt";
+    case ESP_RST_TASK_WDT: return "wdt_loop";
+    case ESP_RST_WDT:      return "wdt";
+    case ESP_RST_BROWNOUT: return "brownout";
+    default:               return "sconosciuto";
+  }
+}
 static uint32_t pacchettiRicevuti   = 0;
 static uint32_t pacchettiScartati   = 0;
 static uint32_t comandiConsegnati   = 0;
@@ -209,7 +258,19 @@ static void wifiScansione() {
 }
 #endif
 
+// Gira nel task degli eventi WiFi, non nel loop: solo due assegnazioni.
+// Le disconnessioni chieste dal ponte stesso (WiFi.disconnect(), motivo 8)
+// non contano: interessano quelle che arrivano da fuori.
+static void wifiEvento(WiFiEvent_t evento, WiFiEventInfo_t info) {
+  if (evento != ARDUINO_EVENT_WIFI_STA_DISCONNECTED) return;
+  const uint16_t motivo = info.wifi_sta_disconnected.reason;
+  if (motivo == WIFI_REASON_ASSOC_LEAVE) return;
+  disconnessioniWifi = disconnessioniWifi + 1;   // ++ su un volatile e' deprecato in C++20
+  motivoDisconnessione = motivo;
+}
+
 static void wifiSetup() {
+  WiFi.onEvent(wifiEvento, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   WiFi.mode(WIFI_STA);
 #if SCANSIONE_WIFI_AVVIO
   wifiScansione();
@@ -273,6 +334,7 @@ static void wifiMantieni() {
    */
   if (millis() - wifiGiuDa > REBOOT_WIFI_DOWN_MS) {
     Serial.println(F("[WiFi] Giu' da troppo tempo: riavvio il ponte."));
+    segnaRiavvio(RIAVVIO_WIFI);
     delay(500);
     ESP.restart();
   }
@@ -452,6 +514,57 @@ static void mqttMantieni() {
     Serial.printf("fallita (rc=%d), riprovo tra %lu s.\n",
                   mqtt.state(), MQTT_RETRY_MS / 1000UL);
   }
+}
+
+/*
+ * Il broker non si raggiunge da troppo tempo, anche se il WiFi dice di essere
+ * su: vedi MQTT_GIU_RIASSOCIA_MS in config.h. Prima si riaggancia all'access
+ * point, che costa pochi secondi; se non basta, dopo REBOOT_MQTT_GIU_MS si
+ * riavvia, che finora e' stata l'unica cosa a rimetterlo in rete.
+ */
+static void sorvegliaMqtt() {
+  /*
+   * Conta come "tornato" solo un collegamento che regge MQTT_STABILE_MS. Il
+   * 23 e il 25/11/2026 il ponte riusciva a far passare il CONNECT e poi piu'
+   * niente: il broker chiudeva la sessione 91 s dopo (una volta e mezza il
+   * keepalive), e cosi' ogni pochi minuti. Se quelle sessioni azzerassero il
+   * conteggio, il riaggancio e il riavvio qui sotto non scatterebbero mai.
+   */
+  static uint32_t mqttSuDa = 0;
+  const uint32_t adesso = millis();
+
+  if (mqtt.connected()) {
+    if (mqttSuDa == 0) mqttSuDa = adesso ? adesso : 1;
+    if (adesso - mqttSuDa >= MQTT_STABILE_MS) mqttGiuDa = 0;
+    return;
+  }
+  mqttSuDa = 0;
+
+  if (mqttGiuDa == 0) {
+    mqttGiuDa = adesso ? adesso : 1;
+    ultimaRiassociazione = adesso;
+    return;
+  }
+
+  if (adesso - mqttGiuDa > REBOOT_MQTT_GIU_MS) {
+    Serial.printf("[MQTT] Broker irraggiungibile da %lu min: riavvio il ponte.\n",
+                  (unsigned long)((adesso - mqttGiuDa) / 60000UL));
+    segnaRiavvio(RIAVVIO_MQTT);
+    delay(500);
+    ESP.restart();
+  }
+
+  if (WiFi.status() != WL_CONNECTED) return;          // ci pensa wifiMantieni()
+  if (adesso - ultimaRiassociazione < MQTT_GIU_RIASSOCIA_MS) return;
+
+  ultimaRiassociazione = adesso;
+  riassociazioniForzate++;
+  Serial.printf("[WiFi] Broker irraggiungibile da %lu s con il WiFi su: "
+                "mi riaggancio all'access point (%lu).\n",
+                (unsigned long)((adesso - mqttGiuDa) / 1000UL),
+                (unsigned long)riassociazioniForzate);
+  WiFi.disconnect();
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
 }
 
 /*
@@ -890,12 +1003,15 @@ static void pubblicaDiagnostica() {
   if (millis() - ultimaDiagnostica < DIAG_INTERVALLO_MS) return;
   ultimaDiagnostica = millis();
 
-  // 768 byte: con i campi della radio, e ogni campo alla sua lunghezza
+  // 1024 byte: con i campi della radio, e ogni campo alla sua lunghezza
   // massima teorica (contatori a 4294967295, interi con segno a -2147483648,
-  // testi della radio a 47 caratteri), il JSON arriva a 704. Chi aggiunge un
-  // campo deve rifare il conto: snprintf troncherebbe la graffa finale e Home
-  // Assistant scarterebbe tutto.
-  char payload[768];
+  // testi della radio a 47 caratteri), il JSON arrivava a 704; con i campi
+  // del collegamento aggiunti nella 2.6.2 (avvio 13 caratteri, bssid 17) il
+  // conto piu' pessimista, ogni testo a 47 compreso radio_causa, da' 952
+  // (25/11/2026, rifatto con uno script sulla stringa di formato). Chi aggiunge un campo deve
+  // rifare il conto: snprintf troncherebbe la graffa finale e Home Assistant
+  // scarterebbe tutto. static: 1 KB in meno sullo stack del loop.
+  static char payload[1024];
   snprintf(payload, sizeof(payload),
     "{\"uptime\":%lu,\"pkt\":%lu,\"scartati\":%lu,\"cmd_consegnati\":%lu,"
     "\"riconn_wifi\":%lu,\"riconn_mqtt\":%lu,"
@@ -907,6 +1023,8 @@ static void pubblicaDiagnostica() {
     "\"radio_ok\":%d,\"radio_rip\":%lu,\"radio_causa\":\"%s\",\"radio_det\":\"%s\","
     "\"radio_avv\":\"%s\",\"radio_falliti\":%lu,\"rst_hw\":%d,"
     "\"ack_persi\":%lu,\"spi_inc\":%lu,\"crc_ko\":%lu,\"storici\":%lu,"
+    "\"avvio\":\"%s\",\"bssid\":\"%s\",\"canale\":%d,"
+    "\"wifi_disc\":%lu,\"wifi_motivo\":%u,\"riassoc\":%lu,\"lora_fei\":%ld,"
     "\"ip\":\"%s\",\"fw\":\"%s\"}",
     (unsigned long)(millis() / 1000UL),
     (unsigned long)pacchettiRicevuti, (unsigned long)pacchettiScartati,
@@ -964,6 +1082,20 @@ static void pubblicaDiagnostica() {
     radioAvviso(), (unsigned long)radioAvviiFalliti(), (int)radioResetHw(),
     (unsigned long)ackPersi, (unsigned long)radioLettureIncoerenti(),
     (unsigned long)radioCrcErrati(), (unsigned long)recordStorici,
+    /*
+     * Il collegamento (dalla 2.6.2):
+     *   avvio        perche' il ponte si e' avviato: accensione, brownout,
+     *                wdt_loop, crash, wifi_giu / mqtt_giu (riavvii voluti dal
+     *                ponte), ota, software
+     *   bssid canale l'access point a cui e' agganciato
+     *   wifi_disc    disconnessioni WiFi non chieste dal ponte, dall'avvio
+     *   wifi_motivo  il codice dell'ultima (0 = nessuna)
+     *   riassoc      riagganci forzati perche' il broker non si raggiungeva
+     *   lora_fei     scarto di frequenza dell'ultimo pacchetto LoRa, in Hz
+     */
+    motivoAvvio, WiFi.BSSIDstr().c_str(), (int)WiFi.channel(),
+    (unsigned long)disconnessioniWifi, (unsigned)motivoDisconnessione,
+    (unsigned long)riassociazioniForzate, radioErroreFrequenza(),
     WiFi.localIP().toString().c_str(), FW_VERSION_PONTE);
 
   mqtt.publish(TOPIC_DIAG, (const uint8_t*)payload, strlen(payload), true);
@@ -1004,6 +1136,9 @@ void setup() {
   Serial.printf ("  PONTE LoRa <-> MQTT - firmware %s\n", FW_VERSION_PONTE);
   Serial.println(F("============================================================"));
 
+  motivoAvvio = leggiMotivoAvvio();
+  Serial.printf("[Avvio] Motivo: %s\n", motivoAvvio);
+
   // --- LoRa: gli stessi identici parametri radio del nodo serra ------------
   // Se il modulo non risponde il ponte NON si riavvia piu' a ripetizione,
   // come fino alla 2.4.0: cosi' restavano spenti anche WiFi, MQTT e OTA, e
@@ -1043,6 +1178,8 @@ void setup() {
     Serial.println(F("[OTA] Aggiornamento in corso..."));
     esp_task_wdt_delete(NULL);    // l'upload puo' superare il timeout
   });
+  // Il riavvio che chiude l'OTA lo fa ArduinoOTA: il biglietto va lasciato prima.
+  ArduinoOTA.onEnd([]() { segnaRiavvio(RIAVVIO_OTA); });
   ArduinoOTA.begin();
   Serial.printf("[OTA] Attivo come \"%s\".\n", OTA_HOSTNAME);
 #endif
@@ -1066,6 +1203,7 @@ void loop() {
 
   wifiMantieni();
   mqttMantieni();
+  sorvegliaMqtt();
   mqtt.loop();
 
 #if ABILITA_OTA

@@ -130,6 +130,18 @@ const char*      radioUltimoDettaglio();   // "" se non ci sono state riparazion
 // il registro escluso dalla verifica perche' non tornava nemmeno a reset
 // appena fatto. "" di norma.
 const char*      radioAvviso();
+/*
+ * Scarto di frequenza fra nodo e ponte, in Hz, stimato dalla radio
+ * sull'ultimo pacchetto ricevuto (dalla 2.6.2).
+ *
+ * Distingue due guasti con lo stesso sintomo, un RSSI che crolla: i quarzi
+ * che derivano col freddo spostano il segnale fuori dal centro del canale e
+ * l'errore cresce verso +-30 kHz (oltre, a BW 125 kHz, non si riceve piu');
+ * un'antenna o un connettore guasti lasciano l'errore dov'era. Il 24/11/2026
+ * l'RSSI e' passato da -84 a -111 dBm in un colpo, senza che nessuno toccasse
+ * il ponte.
+ */
+long             radioErroreFrequenza();
 // Avvii falliti di fila: zero appena la radio riparte. Con RADIO_RIPROVA_MS
 // dice da quanto il ponte sta riprovando.
 uint32_t         radioAvviiFalliti();

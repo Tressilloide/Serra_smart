@@ -163,6 +163,7 @@ static int8_t           g_resetHw           = -1;
 static uint32_t         g_ultimaVerificaMs  = 0;
 static uint32_t         g_ultimoTentativoMs = 0;
 static uint32_t         g_avviiFalliti      = 0;   // di fila: torna a zero quando la radio riparte
+static long             g_erroreFreq        = 0;   // Hz, stimato sull'ultimo pacchetto buono
 
 // ---------------------------------------------------------------------------
 //  Accesso diretto ai registri
@@ -477,6 +478,7 @@ int radioRicevi(char* buf, size_t dim, int& rssi, float& snr) {
 
   rssi = LoRa.packetRssi();
   snr  = LoRa.packetSnr();
+  g_erroreFreq = LoRa.packetFrequencyError();
   return (int)n;
 }
 
@@ -597,3 +599,4 @@ uint32_t         radioLettureIncoerenti() { return g_incoerenti; }
 uint32_t         radioCrcErrati()         { return g_crcErrati; }
 uint32_t         radioAvviiFalliti()      { return g_avviiFalliti; }
 int8_t           radioResetHw()           { return g_resetHw; }
+long             radioErroreFrequenza()   { return g_erroreFreq; }

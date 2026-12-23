@@ -8,7 +8,11 @@ services:
   mosquitto:
     image: eclipse-mosquitto:2
     container_name: mosquitto
-    restart: unless-stopped
+    # "always", non "unless-stopped": il 17/11/2026 il broker non e' ripartito
+    # dopo un riavvio del server perche' un `docker kill -s HUP mosquitto` del
+    # 17/10 l'aveva segnato come "fermato a mano". Per ricaricare password o
+    # configurazione usare SEMPRE:  docker exec mosquitto kill -HUP 1
+    restart: always
     ports:
       - "1883:1883"          # MQTT (solo rete locale / Tailscale)
     volumes:
